@@ -120,6 +120,15 @@ def replicate_from_template(template: pd.Series,
         if col: base[col] = ""
     return base[outcols]
 
+def make_synthetic_template(boss: pd.DataFrame, market_name_col: str, desired_market_name: str) -> Optional[pd.Series]:
+    """Create a blank row with only MarketName set, matching Boss column shape."""
+    if boss.empty: return None
+    row = boss.iloc[0].copy()
+    for c in row.index:
+        row[c] = ""
+    row[market_name_col] = desired_market_name
+    return row
+
 # ---------- Streamlit UI ----------
 st.set_page_config(page_title="Unibet → Boss Export", page_icon="📤", layout="wide")
 st.title("Unibet → Boss Export")
@@ -177,7 +186,11 @@ if parse_click:
                     counts = parsed.groupby(["Market","Team"]).size().reset_index(name="rows")
                     st.subheader("Parsed counts")
                     st.dataframe(counts, use_container_width=True)
-                    st.subheader("Boss template markets (sample)")
+
+                    with st.expander("Show parsed selections (debug)"):
+                        st.dataframe(parsed, use_container_width=True)
+
+                    st.subheader("Boss markets (sample)")
                     st.dataframe(unique_markets(boss).head(200), use_container_width=True)
 
                     STATE.update({
@@ -199,6 +212,7 @@ if export_click:
     else:
         outcols = STATE["outcols"]; tmap = STATE["tmap"]
         sel_name_col = STATE["sel_name_col"]; sel_odds_col = STATE["sel_odds_col"]
+        market_name_col = STATE["market_name_col"]
 
         def tpl_by_name(name: str) -> Optional[pd.Series]:
             key = re.sub(r"\s+"," ", (name or "").strip().lower())
@@ -209,6 +223,9 @@ if export_click:
         # 1) Player of the Match
         potm_sel = parsed[parsed.Market == "Player of the Match"]
         potm_tpl = tpl_by_name("Player of the Match")
+        if potm_tpl is None and not potm_sel.empty:
+            potm_tpl = make_synthetic_template(boss, market_name_col, "Player of the Match")
+
         if potm_tpl is not None and not potm_sel.empty:
             chunks.append(replicate_from_template(potm_tpl, potm_sel, outcols, sel_name_col, sel_odds_col))
         else:
@@ -223,25 +240,42 @@ if export_click:
             if not team:
                 continue
 
-            # Top Bowler
+            # ----- Top Bowler -----
             tb_sel = parsed[(parsed.Market == "Top Bowler") & (parsed.Team == team)]
-            tb_tpl = tpl_by_name(f"{team} Top Bowler")
-            if tb_tpl is None:
-                tb_tpl = tpl_by_name(f"Top Bowler - {team} - 1st Innings")
+            desired_tb_names = [
+                f"{team} Top Bowler",                          # team-first (no innings)
+                f"{team} Top Bowler - 1st Innings",            # team-first with innings  ✅ your file
+                f"Top Bowler - {team} - 1st Innings",          # market-first with innings
+            ]
+            tb_tpl = None
+            for nm in desired_tb_names:
+                tb_tpl = tpl_by_name(nm)
+                if tb_tpl is not None:
+                    break
+            if tb_tpl is None and not tb_sel.empty:
+                tb_tpl = make_synthetic_template(boss, market_name_col, desired_tb_names[1])
 
             if tb_tpl is not None and not tb_sel.empty:
                 chunks.append(replicate_from_template(tb_tpl, tb_sel, outcols, sel_name_col, sel_odds_col))
             else:
                 notes.append(f"Top Bowler — {team}: no template row or no selections.")
 
-            # Top Batter
+            # ----- Top Batter (aka Top Run Scorer) -----
             tbat_sel = parsed[(parsed.Market == "Top Batter") & (parsed.Team == team)]
-            tbat_tpl = tpl_by_name(f"{team} Top Batter")
-            if tbat_tpl is None:
-                # try common variants
-                tbat_tpl = tpl_by_name(f"Top Batter - {team} - 1st Innings")
-                if tbat_tpl is None:
-                    tbat_tpl = tpl_by_name(f"Top Run Scorer - {team} - 1st Innings")
+            desired_tbat_names = [
+                f"{team} Top Batter",                          # team-first (no innings)
+                f"{team} Top Batter - 1st Innings",            # team-first with innings  ✅ your file
+                f"Top Batter - {team} - 1st Innings",          # market-first variant
+                f"Top Run Scorer - {team} - 1st Innings",      # Unibet wording
+                f"{team} Top Run Scorer - 1st Innings",        # team-first, Unibet wording
+            ]
+            tbat_tpl = None
+            for nm in desired_tbat_names:
+                tbat_tpl = tpl_by_name(nm)
+                if tbat_tpl is not None:
+                    break
+            if tbat_tpl is None and not tbat_sel.empty:
+                tbat_tpl = make_synthetic_template(boss, market_name_col, desired_tbat_names[1])
 
             if tbat_tpl is not None and not tbat_sel.empty:
                 chunks.append(replicate_from_template(tbat_tpl, tbat_sel, outcols, sel_name_col, sel_odds_col))
